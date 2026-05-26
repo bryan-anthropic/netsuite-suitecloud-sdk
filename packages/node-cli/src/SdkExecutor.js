@@ -15,7 +15,6 @@ const FileUtils = require('./utils/FileUtils');
 const spawn = require('child_process').spawn;
 const CLISettingsService = require('./services/settings/CLISettingsService');
 const EnvironmentInformationService = require('./services/EnvironmentInformationService');
-const url = require('url');
 const NodeTranslationService = require('./services/NodeTranslationService');
 const { ERRORS } = require('./services/TranslationKeys');
 const ExecutionEnvironmentContext = require('./ExecutionEnvironmentContext');
@@ -104,42 +103,59 @@ module.exports = class SdkExecutor {
 		if (!FileUtils.exists(this._sdkPath)) {
 			throw NodeTranslationService.getMessage(ERRORS.SDKEXECUTOR.NO_JAR_FILE_FOUND, path.join(__dirname, '..'));
 		}
-		const quotedSdkJarPath = `"${this._sdkPath}"`;
+		const jvmArgs = [
+			...this._splitJvmOptionString(integrationModeOption),
+			clientPlatform,
+			clientPlatformVersionOption,
+			...customVmOptions,
+			'-jar',
+			this._sdkPath,
+			executionContext.getCommand(),
+			...cliParams,
+		];
 
-		const vmOptions = `${integrationModeOption} ${clientPlatform} ${clientPlatformVersionOption} ${customVmOptions}`;
-		const jvmCommand = `java -jar ${vmOptions} ${quotedSdkJarPath} ${executionContext.getCommand()} ${cliParams}`;
-
-		return spawn(jvmCommand, [], { shell: true });
+		return spawn('java', jvmArgs, { shell: false });
 	}
 
 	_convertParamsObjToString(cliParams, flags) {
-		let cliParamsAsString = '';
+		const cliParamsAsArray = [];
 		for (const param in cliParams) {
 			if (cliParams.hasOwnProperty(param)) {
-				const value = cliParams[param] ? ` ${cliParams[param]} ` : ' ';
-				cliParamsAsString += param + value;
+				cliParamsAsArray.push(param);
+				if (cliParams[param]) {
+					cliParamsAsArray.push(String(cliParams[param]));
+				}
 			}
 		}
 
 		if (flags && Array.isArray(flags)) {
 			flags.forEach((flag) => {
-				cliParamsAsString += ` ${flag} `;
+				cliParamsAsArray.push(flag);
 			});
 		}
 
-		return cliParamsAsString;
+		return cliParamsAsArray;
 	}
 
 	_getCustomVmOptionsString() {
 		const customVmOptions = this._CLISettingsService.getCustomVmOptions();
 		if (!customVmOptions) {
-			return '';
+			return [];
 		}
 
-		const addVmOptionToString = (prevString, vmOptionKey) =>
-			(prevString += customVmOptions[vmOptionKey] === '' ? ` ${vmOptionKey}` : ` ${vmOptionKey}="${customVmOptions[vmOptionKey].trim()}"`);
-		// customVmOptions are already validated at CLISettingsService, it will be an object at this point
-		return Object.keys(customVmOptions).reduce(addVmOptionToString, '').trim();
+		const vmOptionArgs = [];
+		for (const vmOptionKey of Object.keys(customVmOptions)) {
+			const vmOptionValue = customVmOptions[vmOptionKey];
+			vmOptionArgs.push(vmOptionValue === '' ? vmOptionKey : `${vmOptionKey}=${vmOptionValue.trim()}`);
+		}
+		return vmOptionArgs;
+	}
+
+	_splitJvmOptionString(jvmOptionString) {
+		if (!jvmOptionString || typeof jvmOptionString !== 'string') {
+			return [];
+		}
+		return jvmOptionString.split(/\s+/).map((option) => option.trim()).filter(Boolean);
 	}
 
 	_checkIfJavaVersionIssue() {
